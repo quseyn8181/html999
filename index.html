@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Мини-мессенджер</title>
+<style>
+  body { font-family: Arial; margin: 0; padding: 0; background: #f0f2f5; }
+  .screen { display: none; padding: 20px; }
+  .active { display: block; }
+  input, button { padding: 8px; margin: 5px 0; width: 100%; box-sizing: border-box; }
+  #chat { border: 1px solid #ccc; height: 300px; overflow-y: auto; padding: 10px; background: #fff; margin-bottom: 10px; }
+  .message { margin-bottom: 5px; }
+  .fromMe { color: blue; }
+  .fromOther { color: green; }
+</style>
+</head>
+<body>
+
+<!-- Экран 1: регистрация / вход -->
+<div id="screenLogin" class="screen active">
+  <h2>Регистрация</h2>
+  <input type="text" id="regName" placeholder="Имя">
+  <input type="email" id="regEmail" placeholder="Email">
+  <input type="password" id="regPassword" placeholder="Пароль">
+  <button id="btnRegister">Зарегистрироваться</button>
+
+  <h2>Вход</h2>
+  <input type="email" id="loginEmail" placeholder="Email">
+  <input type="password" id="loginPassword" placeholder="Пароль">
+  <button id="btnLogin">Войти</button>
+</div>
+
+<!-- Экран 2: чат -->
+<div id="screenChat" class="screen">
+  <h2>Чат</h2>
+  <p id="userInfo"></p>
+  <div id="chat"></div>
+  <input type="text" id="toUid" placeholder="UID получателя">
+  <input type="text" id="msgInput" placeholder="Введите сообщение">
+  <button id="sendMsg">Отправить</button>
+  <button id="logoutBtn">Выйти</button>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+import { getFirestore, setDoc, doc, collection, addDoc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+
+// Firebase config
+const firebaseConfig = {
+  apiKey: "AIzaSyBBSlgwjVJ6biKEMDPOWwFTHO0cMIbL7mU",
+  authDomain: "mymessenger-4d643.firebaseapp.com",
+  projectId: "mymessenger-4d643",
+  storageBucket: "mymessenger-4d643.firebasestorage.app",
+  messagingSenderId: "439595667680",
+  appId: "1:439595667680:web:17637e265d03625b9fc085",
+  measurementId: "G-MPDB49CQZF"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+let currentUser = null;
+
+// Смена экранов
+function showScreen(screenId){
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(screenId).classList.add('active');
+}
+
+// Регистрация
+document.getElementById("btnRegister").addEventListener("click", async () => {
+  const name = document.getElementById("regName").value.trim();
+  const email = document.getElementById("regEmail").value.trim();
+  const password = document.getElementById("regPassword").value.trim();
+  if (!name || !email || !password) return alert("Заполните все поля");
+
+  const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+  currentUser = userCredential.user;
+
+  // Сохраняем пользователя в Firestore
+  await setDoc(doc(db, "users", currentUser.uid), {
+    uid: currentUser.uid,
+    name: name,
+    email: email
+  });
+
+  document.getElementById("userInfo").innerText = `Вы вошли как: ${name}\nUID: ${currentUser.uid}`;
+  showScreen('screenChat');
+  listenMessages();
+});
+
+// Вход
+document.getElementById("btnLogin").addEventListener("click", async () => {
+  const email = document.getElementById("loginEmail").value.trim();
+  const password = document.getElementById("loginPassword").value.trim();
+  if (!email || !password) return alert("Заполните все поля");
+
+  const userCredential = await signInWithEmailAndPassword(auth, email, password);
+  currentUser = userCredential.user;
+
+  // Получаем имя из Firestore
+  const userDoc = await (await import("https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js")).getDoc(doc(db, "users", currentUser.uid));
+  const name = userDoc.exists() ? userDoc.data().name : currentUser.email;
+
+  document.getElementById("userInfo").innerText = `Вы вошли как: ${name}\nUID: ${currentUser.uid}`;
+  showScreen('screenChat');
+  listenMessages();
+});
+
+// Отправка сообщения
+document.getElementById("sendMsg").addEventListener("click", async () => {
+  const toUid = document.getElementById("toUid").value.trim();
+  const text = document.getElementById("msgInput").value.trim();
+  if (!toUid || !text || !currentUser) return;
+
+  await addDoc(collection(db, "messages"), {
+    fromUid: currentUser.uid,
+    toUid: toUid,
+    text: text,
+    timestamp: Date.now()
+  });
+
+  document.getElementById("msgInput").value = "";
+});
+
+// Слушаем сообщения
+function listenMessages() {
+  const q = query(collection(db, "messages"), orderBy("timestamp"));
+  onSnapshot(q, (snapshot) => {
+    const chatDiv = document.getElementById("chat");
+    chatDiv.innerHTML = "";
+    snapshot.forEach(doc => {
+      const msg = doc.data();
+      if (msg.fromUid === currentUser.uid || msg.toUid === currentUser.uid) {
+        const msgEl = document.createElement("div");
+        msgEl.className = 'message ' + (msg.fromUid === currentUser.uid ? 'fromMe' : 'fromOther');
+        msgEl.innerText = `${msg.fromUid} → ${msg.toUid}: ${msg.text}`;
+        chatDiv.appendChild(msgEl);
+      }
+    });
+    chatDiv.scrollTop = chatDiv.scrollHeight;
+  });
+}
+
+// Выход
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  await signOut(auth);
+  currentUser = null;
+  showScreen('screenLogin');
+});
+</script>
+
+</body>
+</html>
